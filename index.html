@@ -108,11 +108,20 @@ function hanaShape() {
   return s;
 }
 
+var UNIT_DEPTH = 0.3077; /* geometry z extent: 120mm at 390mm face */
+/* thickness in metres per size [small, medium, large]: medium keeps the real 120mm */
+var THICK = [0.015385, 0.12, 0.12];
+var blockMeshes = [];
+function depthScale() { return (THICK[sizeIdx] / SIZES[sizeIdx]) / UNIT_DEPTH; }
+function applyDepth() {
+  var dz = depthScale();
+  for (var i = 0; i < blockMeshes.length; i++) blockMeshes[i].scale.z = dz;
+}
 function blockGeometry(kind) {
   var g = new THREE.ExtrudeGeometry(hanaShape(), {
-    depth: 0.216, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.015, bevelSegments: 1, curveSegments: 36
+    depth: 0.2677, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.015, bevelSegments: 1, curveSegments: 36
   });
-  g.translate(0, 0, -0.108);
+  g.translate(0, 0, -0.13385);
   g.scale(0.97, 0.97, 1);
   return g;
 }
@@ -253,8 +262,12 @@ function buildWorld(scene) {
   boardGroup.add(ghostGroup);
   var i;
   for (i = 0; i < 4; i++) {
-    pieceGroup.add(new THREE.Mesh(GEOS.hana, concreteMat));
-    ghostGroup.add(new THREE.Mesh(GEOS.hana, ghostMat));
+    var pm = new THREE.Mesh(GEOS.hana, concreteMat);
+    var gm = new THREE.Mesh(GEOS.hana, ghostMat);
+    pm.scale.z = gm.scale.z = depthScale();
+    blockMeshes.push(pm); blockMeshes.push(gm);
+    pieceGroup.add(pm);
+    ghostGroup.add(gm);
   }
   pieceGroup.visible = false;
   ghostGroup.visible = false;
@@ -368,6 +381,8 @@ function lockPiece() {
       var m = new THREE.Mesh(GEOS[def.pat], concreteMat);
       var p = cellPos(gx, gy);
       m.position.set(p[0], p[1], p[2]);
+      m.scale.z = depthScale();
+      blockMeshes.push(m);
       boardGroup.add(m);
       G.meshes[gy][gx] = m;
     }
@@ -883,6 +898,7 @@ document.getElementById('sizeBtn').addEventListener('click', function () {
   sizeIdx = (sizeIdx + 1) % SIZES.length;
   this.textContent = '大きさ：' + SIZE_LABELS[sizeIdx] + ' ' + SIZE_MM[sizeIdx];
   if (boardGroup && MODE === 'ar') boardGroup.scale.setScalar(SIZES[sizeIdx]);
+  applyDepth();
 });
 document.getElementById('placeBtn').addEventListener('click', function () {
   if (MODE !== 'ar') return;
