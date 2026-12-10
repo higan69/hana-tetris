@@ -222,15 +222,15 @@ function concreteTexture() {
   ctx.fillStyle = '#bab6ae';
   ctx.fillRect(0, 0, 256, 256);
   var i, x, y, r;
-  for (i = 0; i < 5200; i++) {
-    x = Math.random() * 256; y = Math.random() * 256; r = Math.random() * 1.6 + 0.3;
-    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(70,66,60,0.16)' : 'rgba(255,255,250,0.13)';
+  for (i = 0; i < 2400; i++) {
+    x = Math.random() * 256; y = Math.random() * 256; r = Math.random() * 1.3 + 0.3;
+    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(70,66,60,0.055)' : 'rgba(255,255,250,0.045)';
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   }
-  for (i = 0; i < 26; i++) {
+  for (i = 0; i < 18; i++) {
     x = Math.random() * 256; y = Math.random() * 256; r = Math.random() * 22 + 6;
     var gr = ctx.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, Math.random() < 0.5 ? 'rgba(88,84,78,0.10)' : 'rgba(240,238,230,0.10)');
+    gr.addColorStop(0, Math.random() < 0.5 ? 'rgba(88,84,78,0.04)' : 'rgba(240,238,230,0.04)');
     gr.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = gr;
     ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
@@ -295,7 +295,7 @@ function newGame() {
 
 function buildWorld(scene) {
   var tex = concreteTexture();
-  concreteMat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.6, roughness: 0.95, metalness: 0.0 });
+  concreteMat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.12, roughness: 0.95, metalness: 0.0 });
   frameMat = new THREE.MeshStandardMaterial({ map: tex, color: 0x8f8b83, roughness: 1.0, metalness: 0.0 });
   ghostMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false });
   PATTERNS.forEach(function (p) { GEOS[p] = blockGeometry(p); });
