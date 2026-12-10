@@ -50,7 +50,7 @@
 <div id="scoreBox">スコア <span id="score">0</span><br>ライン <span id="lines">0</span>　Lv <span id="level">1</span></div>
 <div id="nextBox">NEXT<canvas id="nextCv" width="76" height="76"></canvas></div>
 <button id="restartBtn" class="sysBtn" type="button">はじめから</button>
-<button id="sizeBtn" class="sysBtn" type="button">大きさ：中</button>
+<button id="sizeBtn" class="sysBtn" type="button">大きさ：中 200mm</button>
 <button id="placeBtn" class="sysBtn" type="button">置き直す</button>
 <div id="pad">
   <button class="padBtn" id="btnL" type="button">◀</button>
@@ -191,7 +191,7 @@ var rootGroup = null, yawGroup = null, boardGroup = null, ghostBoard = null;
 var pieceGroup = null, ghostGroup = null, shadowMesh = null;
 var MODE = 'boot'; /* 'ar' | 'flat' */
 var placed = false;
-var SIZES = [0.055, 0.09, 0.14], SIZE_LABELS = ['小', '中', '大'], sizeIdx = 1;
+var SIZES = [0.05, 0.20, 0.39], SIZE_LABELS = ['小', '中', '大'], SIZE_MM = ['50mm', '200mm', '390mm'], sizeIdx = 1;
 
 var G = null;
 function newGame() {
@@ -857,7 +857,7 @@ var arSceneModule = function () {
 
 document.getElementById('sizeBtn').addEventListener('click', function () {
   sizeIdx = (sizeIdx + 1) % SIZES.length;
-  this.textContent = '大きさ：' + SIZE_LABELS[sizeIdx];
+  this.textContent = '大きさ：' + SIZE_LABELS[sizeIdx] + ' ' + SIZE_MM[sizeIdx];
   if (boardGroup && MODE === 'ar') boardGroup.scale.setScalar(SIZES[sizeIdx]);
 });
 document.getElementById('placeBtn').addEventListener('click', function () {
