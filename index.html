@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<!--
+  This product includes the XR Engine software developed by Niantic Spatial, Inc.
+  Copyright © 2026 Niantic Spatial, Inc. All rights reserved.
+  License: https://github.com/8thwall/engine/blob/main/LICENSE
+-->
+<title>花ブロックARテトリス</title>
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#202226; font-family: sans-serif; }
+  #camerafeed { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #hud { position:fixed; left:0; right:0; top:0; padding:12px 14px; z-index:2000; pointer-events:none;
+         color:#fff; text-align:center; }
+  #status { display:inline-block; background:rgba(10,14,20,.72); border-radius:10px; padding:9px 14px;
+            font-size:15px; line-height:1.5; max-width:92vw; }
+  #barWrap { width:min(260px, 70vw); height:6px; margin:10px auto 0; background:rgba(255,255,255,.25);
+             border-radius:3px; overflow:hidden; }
+  #bar { height:100%; width:0%; background:#ffd34d; border-radius:3px; transition:width .2s; }
+  #scoreBox { position:fixed; left:12px; top:64px; z-index:2000; color:#fff; pointer-events:none;
+              background:rgba(10,14,20,.55); border-radius:10px; padding:8px 12px; font-size:14px; line-height:1.6; }
+  #nextBox { position:fixed; right:12px; top:64px; z-index:2000; color:#fff; pointer-events:none;
+             background:rgba(10,14,20,.55); border-radius:10px; padding:8px 10px; text-align:center; font-size:12px; }
+  #nextCv { display:block; margin-top:4px; }
+  .sysBtn { position:fixed; z-index:2001; border:0; border-radius:999px; background:rgba(255,255,255,.92);
+            color:#173a5e; font-size:13px; font-weight:700; padding:10px 14px; }
+  #restartBtn { right:12px; bottom:118px; }
+  #sizeBtn { right:12px; bottom:172px; display:none; }
+  #placeBtn { right:12px; bottom:226px; display:none; }
+  #pad { position:fixed; left:0; right:0; bottom:0; z-index:2001; display:none;
+         justify-content:center; gap:10px; padding:12px 10px calc(14px + env(safe-area-inset-bottom)); }
+  .padBtn { flex:1; max-width:86px; height:62px; border:0; border-radius:14px; font-size:24px;
+            background:rgba(255,255,255,.88); color:#173a5e; font-weight:700;
+            touch-action:none; -webkit-user-select:none; user-select:none; }
+  .padBtn:active { background:#ffd34d; }
+  #startBtn { position:fixed; left:50%; bottom:20%; transform:translateX(-50%); z-index:60; background:#2e4a73;
+              color:#fff; border:none; border-radius:999px; padding:16px 30px; font-size:17px; font-weight:700;
+              box-shadow:0 4px 16px rgba(0,0,0,.35); display:none; }
+  #flatBtn { position:fixed; left:50%; bottom:12%; transform:translateX(-50%); z-index:60; background:rgba(255,255,255,.92);
+             color:#173a5e; border:none; border-radius:999px; padding:11px 20px; font-size:14px; font-weight:700; display:none; }
+  #credit { position:fixed; left:12px; bottom:12px; z-index:10; color:rgba(255,255,255,.7);
+            font-size:11px; pointer-events:none; }
+</style>
+</head>
+<body>
+<canvas id="camerafeed"></canvas>
+<div id="hud"><span id="status">読み込みの準備をしています…</span><div id="barWrap"><div id="bar"></div></div></div>
+<div id="scoreBox">スコア <span id="score">0</span><br>ライン <span id="lines">0</span>　Lv <span id="level">1</span></div>
+<div id="nextBox">NEXT<canvas id="nextCv" width="76" height="76"></canvas></div>
+<button id="restartBtn" class="sysBtn" type="button">はじめから</button>
+<button id="sizeBtn" class="sysBtn" type="button">大きさ：中</button>
+<button id="placeBtn" class="sysBtn" type="button">置き直す</button>
+<div id="pad">
+  <button class="padBtn" id="btnL" type="button">◀</button>
+  <button class="padBtn" id="btnR" type="button">▶</button>
+  <button class="padBtn" id="btnRot" type="button">⟳</button>
+  <button class="padBtn" id="btnD" type="button">▼</button>
+  <button class="padBtn" id="btnDrop" type="button">⤓</button>
+</div>
+<button id="startBtn" type="button">タップしてARを開始</button>
+<button id="flatBtn" type="button">ARなしで試す（PC・画面内）</button>
+<div id="credit">花ブロックARテトリス／8th Wall エンジン使用</div>
+
+<script>
+/* ================= game core (shared by AR and flat modes) ================= */
+var COLS = 10, ROWS = 20;
+var PIECES = [
+  { name:'I', box:4, cells:[[0,1],[1,1],[2,1],[3,1]], pat:'circle' },
+  { name:'O', box:2, cells:[[0,0],[1,0],[0,1],[1,1]], pat:'square' },
+  { name:'T', box:3, cells:[[0,1],[1,1],[2,1],[1,2]], pat:'cross' },
+  { name:'S', box:3, cells:[[1,1],[2,1],[0,0],[1,0]], pat:'diamond' },
+  { name:'Z', box:3, cells:[[0,1],[1,1],[1,0],[2,0]], pat:'dots' },
+  { name:'J', box:3, cells:[[0,2],[0,1],[1,1],[2,1]], pat:'triangle' },
+  { name:'L', box:3, cells:[[2,2],[0,1],[1,1],[2,1]], pat:'octagon' }
+];
+var PATTERNS = ['circle','square','cross','diamond','dots','triangle','octagon'];
+
+function holePath(kind) {
+  var p = new THREE.Path();
+  var i, a;
+  if (kind === 'circle') {
+    p.absarc(0, 0, 0.27, 0, Math.PI * 2, true);
+  } else if (kind === 'square') {
+    p.moveTo(-0.21, -0.21); p.lineTo(0.21, -0.21); p.lineTo(0.21, 0.21); p.lineTo(-0.21, 0.21); p.closePath();
+  } else if (kind === 'cross') {
+    var pts = [[-0.11,0.33],[0.11,0.33],[0.11,0.11],[0.33,0.11],[0.33,-0.11],[0.11,-0.11],[0.11,-0.33],[-0.11,-0.33],[-0.11,-0.11],[-0.33,-0.11],[-0.33,0.11],[-0.11,0.11]];
+    p.moveTo(pts[0][0], pts[0][1]);
+    for (i = 1; i < pts.length; i++) p.lineTo(pts[i][0], pts[i][1]);
+    p.closePath();
+  } else if (kind === 'diamond') {
+    p.moveTo(0, 0.32); p.lineTo(0.24, 0); p.lineTo(0, -0.32); p.lineTo(-0.24, 0); p.closePath();
+  } else if (kind === 'dots') {
+    return null; /* handled separately: multiple holes */
+  } else if (kind === 'triangle') {
+    p.moveTo(0, 0.30); p.lineTo(0.28, -0.22); p.lineTo(-0.28, -0.22); p.closePath();
+  } else if (kind === 'octagon') {
+    var r = 0.30;
+    for (i = 0; i < 8; i++) {
+      a = Math.PI / 8 + i * Math.PI / 4;
+      var x = Math.cos(a) * r, y = Math.sin(a) * r;
+      if (i === 0) p.moveTo(x, y); else p.lineTo(x, y);
+    }
+    p.closePath();
+  }
+  return p;
+}
+
+function blockGeometry(kind) {
+  var s = new THREE.Shape();
+  s.moveTo(-0.47, -0.47); s.lineTo(0.47, -0.47); s.lineTo(0.47, 0.47); s.lineTo(-0.47, 0.47); s.closePath();
+  if (kind === 'dots') {
+    [[-0.16,-0.16],[0.16,-0.16],[-0.16,0.16],[0.16,0.16]].forEach(function (c) {
+      var h = new THREE.Path();
+      h.absarc(c[0], c[1], 0.095, 0, Math.PI * 2, true);
+      s.holes.push(h);
+    });
+  } else {
+    var hp = holePath(kind);
+    if (hp) s.holes.push(hp);
+  }
+  var g = new THREE.ExtrudeGeometry(s, {
+    depth: 0.52, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.02, bevelSegments: 1, curveSegments: 28
+  });
+  g.translate(0, 0, -0.26);
+  return g;
+}
+
+function concreteTexture() {
+  var cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 256;
+  var ctx = cv.getContext('2d');
+  ctx.fillStyle = '#bab6ae';
+  ctx.fillRect(0, 0, 256, 256);
+  var i, x, y, r;
+  for (i = 0; i < 5200; i++) {
+    x = Math.random() * 256; y = Math.random() * 256; r = Math.random() * 1.6 + 0.3;
+    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(70,66,60,0.16)' : 'rgba(255,255,250,0.13)';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (i = 0; i < 26; i++) {
+    x = Math.random() * 256; y = Math.random() * 256; r = Math.random() * 22 + 6;
+    var gr = ctx.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, Math.random() < 0.5 ? 'rgba(88,84,78,0.10)' : 'rgba(240,238,230,0.10)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gr;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  var tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2.5, 2.5);
+  return tex;
+}
+
+function gridTexture() {
+  var cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 512;
+  var ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, 256, 512);
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+  ctx.lineWidth = 1;
+  var i;
+  for (i = 0; i <= 10; i++) { ctx.beginPath(); ctx.moveTo(i * 25.6, 0); ctx.lineTo(i * 25.6, 512); ctx.stroke(); }
+  for (i = 0; i <= 20; i++) { ctx.beginPath(); ctx.moveTo(0, i * 25.6); ctx.lineTo(256, i * 25.6); ctx.stroke(); }
+  var tex = new THREE.CanvasTexture(cv);
+  return tex;
+}
+
+function shadowTexture() {
+  var cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 128;
+  var ctx = cv.getContext('2d');
+  var gr = ctx.createRadialGradient(128, 64, 6, 128, 64, 120);
+  gr.addColorStop(0, 'rgba(0,0,0,0.42)');
+  gr.addColorStop(0.7, 'rgba(0,0,0,0.20)');
+  gr.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gr;
+  ctx.save();
+  ctx.translate(128, 64); ctx.scale(1, 0.5); ctx.translate(-128, -64);
+  ctx.fillRect(0, -64, 256, 256);
+  ctx.restore();
+  return new THREE.CanvasTexture(cv);
+}
+</script>
+<script>
+/* ================= world building + game state ================= */
+var GEOS = {}, concreteMat = null, frameMat = null, ghostMat = null;
+var rootGroup = null, yawGroup = null, boardGroup = null, ghostBoard = null;
+var pieceGroup = null, ghostGroup = null, shadowMesh = null;
+var MODE = 'boot'; /* 'ar' | 'flat' */
+var placed = false;
+var SIZES = [0.055, 0.09, 0.14], SIZE_LABELS = ['小', '中', '大'], sizeIdx = 1;
+
+var G = null;
+function newGame() {
+  var grid = [], meshes = [], y;
+  for (y = 0; y < ROWS; y++) { grid.push(new Array(COLS).fill(0)); meshes.push(new Array(COLS).fill(null)); }
+  return {
+    grid: grid, meshes: meshes, bag: [], cur: null, next: null,
+    score: 0, lines: 0, level: 1, state: 'idle',
+    gravAcc: 0, lockTimer: 0, lockResets: 0, soft: false,
+    clearRows: [], clearTimer: 0, flashPhase: false
+  };
+}
+
+function buildWorld(scene) {
+  var tex = concreteTexture();
+  concreteMat = new THREE.MeshStandardMaterial({ map: tex, bumpMap: tex, bumpScale: 0.6, roughness: 0.95, metalness: 0.0 });
+  frameMat = new THREE.MeshStandardMaterial({ map: tex, color: 0x8f8b83, roughness: 1.0, metalness: 0.0 });
+  ghostMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false });
+  PATTERNS.forEach(function (p) { GEOS[p] = blockGeometry(p); });
+
+  var hemi = new THREE.HemisphereLight(0xffffff, 0x4a4a48, 0.95);
+  scene.add(hemi);
+  var dir = new THREE.DirectionalLight(0xfff2dd, 0.75);
+  dir.position.set(4, 9, 6);
+  scene.add(dir);
+  var dir2 = new THREE.DirectionalLight(0xdde8ff, 0.3);
+  dir2.position.set(-5, 4, -3);
+  scene.add(dir2);
+
+  rootGroup = new THREE.Group();
+  yawGroup = new THREE.Group();
+  boardGroup = new THREE.Group();
+  rootGroup.add(yawGroup);
+  yawGroup.add(boardGroup);
+  scene.add(rootGroup);
+
+  /* frame: plinth, pillars, top beam */
+  function addBox(w, h, d, x, y, z) {
+    var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), frameMat);
+    m.position.set(x, y, z);
+    boardGroup.add(m);
+    return m;
+  }
+  addBox(11.6, 0.5, 2.6, 0, -0.25, 0);
+  addBox(0.55, 21.0, 0.9, -5.28, 10.0, 0);
+  addBox(0.55, 21.0, 0.9, 5.28, 10.0, 0);
+  addBox(11.1, 0.55, 0.9, 0, 20.28, 0);
+
+  /* grid backdrop */
+  var grid = new THREE.Mesh(
+    new THREE.PlaneGeometry(10, 20),
+    new THREE.MeshBasicMaterial({ map: gridTexture(), transparent: true, opacity: 0.30, depthWrite: false })
+  );
+  grid.position.set(0, 10, -0.31);
+  boardGroup.add(grid);
+
+  /* ground shadow */
+  shadowMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(13.5, 4.2),
+    new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false })
+  );
+  shadowMesh.rotation.x = -Math.PI / 2;
+  shadowMesh.position.set(0, -0.48, 0.3);
+  boardGroup.add(shadowMesh);
+
+  pieceGroup = new THREE.Group();
+  ghostGroup = new THREE.Group();
+  boardGroup.add(pieceGroup);
+  boardGroup.add(ghostGroup);
+  var i;
+  for (i = 0; i < 4; i++) {
+    pieceGroup.add(new THREE.Mesh(GEOS.circle, concreteMat));
+    ghostGroup.add(new THREE.Mesh(GEOS.circle, ghostMat));
+  }
+  pieceGroup.visible = false;
+  ghostGroup.visible = false;
+
+  /* placement ghost (AR) */
+  ghostBoard = new THREE.Group();
+  var gb = new THREE.Mesh(
+    new THREE.BoxGeometry(10.6, 20.6, 0.8),
+    new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.22, depthWrite: false })
+  );
+  gb.position.set(0, 10.0, 0);
+  ghostBoard.add(gb);
+  var gb2 = new THREE.Mesh(
+    new THREE.BoxGeometry(11.6, 0.5, 2.6),
+    new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.3, depthWrite: false })
+  );
+  gb2.position.set(0, -0.25, 0);
+  ghostBoard.add(gb2);
+  ghostBoard.visible = false;
+  scene.add(ghostBoard);
+
+  G = newGame();
+}
+
+function cellPos(x, y) { return [x - COLS / 2 + 0.5, y + 0.5, 0]; }
+
+function drawFromBag() {
+  if (!G.bag.length) {
+    G.bag = [0, 1, 2, 3, 4, 5, 6];
+    for (var i = G.bag.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var t = G.bag[i]; G.bag[i] = G.bag[j]; G.bag[j] = t;
+    }
+  }
+  return G.bag.pop();
+}
+
+function rotatedCells(piece, rot) {
+  var def = PIECES[piece.type], cells = def.cells, r = rot % 4, i;
+  for (i = 0; i < r; i++) {
+    cells = cells.map(function (c) { return [c[1], def.box - 1 - c[0]]; });
+  }
+  return cells;
+}
+
+function collides(type, rot, px, py) {
+  var cells = rotatedCells({ type: type }, rot);
+  for (var i = 0; i < cells.length; i++) {
+    var gx = px + cells[i][0], gy = py + cells[i][1];
+    if (gx < 0 || gx >= COLS || gy < 0) return true;
+    if (gy < ROWS && G.grid[gy][gx]) return true;
+  }
+  return false;
+}
+
+function refreshPieceMeshes() {
+  if (!G.cur) { pieceGroup.visible = false; ghostGroup.visible = false; return; }
+  var def = PIECES[G.cur.type], geo = GEOS[def.pat];
+  var cells = rotatedCells(G.cur, G.cur.rot);
+  var i, p;
+  for (i = 0; i < 4; i++) {
+    var m = pieceGroup.children[i];
+    m.geometry = geo;
+    p = cellPos(G.cur.x + cells[i][0], G.cur.y + cells[i][1]);
+    m.position.set(p[0], p[1], p[2]);
+    var gm = ghostGroup.children[i];
+    gm.geometry = geo;
+    var drop = dropDistance();
+    var gp = cellPos(G.cur.x + cells[i][0], G.cur.y - drop + cells[i][1]);
+    gm.position.set(gp[0], gp[1], gp[2]);
+  }
+  pieceGroup.visible = true;
+  ghostGroup.visible = (G.state === 'playing');
+}
+
+function dropDistance() {
+  if (!G.cur) return 0;
+  var d = 0;
+  while (!collides(G.cur.type, G.cur.rot, G.cur.x, G.cur.y - d - 1)) d++;
+  return d;
+}
+
+function spawnPiece() {
+  var type = (G.next === null || G.next === undefined) ? drawFromBag() : G.next;
+  G.next = drawFromBag();
+  var def = PIECES[type];
+  G.cur = { type: type, rot: 0, x: Math.floor((COLS - def.box) / 2), y: ROWS - def.box };
+  G.gravAcc = 0; G.lockTimer = 0; G.lockResets = 0;
+  drawNext();
+  if (collides(type, 0, G.cur.x, G.cur.y)) {
+    G.cur.y += 1;
+    if (collides(type, 0, G.cur.x, G.cur.y)) {
+      G.state = 'over';
+      refreshPieceMeshes();
+      setStatus('ゲームオーバー。スコア ' + G.score + '（ライン ' + G.lines + '）。「はじめから」で再挑戦できます。');
+      return;
+    }
+  }
+  G.state = 'playing';
+  refreshPieceMeshes();
+}
+
+function lockPiece() {
+  var cells = rotatedCells(G.cur, G.cur.rot);
+  var def = PIECES[G.cur.type];
+  var i;
+  for (i = 0; i < cells.length; i++) {
+    var gx = G.cur.x + cells[i][0], gy = G.cur.y + cells[i][1];
+    if (gy >= 0 && gy < ROWS) {
+      G.grid[gy][gx] = G.cur.type + 1;
+      var m = new THREE.Mesh(GEOS[def.pat], concreteMat);
+      var p = cellPos(gx, gy);
+      m.position.set(p[0], p[1], p[2]);
+      boardGroup.add(m);
+      G.meshes[gy][gx] = m;
+    }
+  }
+  G.cur = null;
+  pieceGroup.visible = false;
+  ghostGroup.visible = false;
+  var full = [];
+  for (i = 0; i < ROWS; i++) {
+    var ok = true;
+    for (var x = 0; x < COLS; x++) if (!G.grid[i][x]) { ok = false; break; }
+    if (ok) full.push(i);
+  }
+  if (full.length) {
+    G.clearRows = full;
+    G.clearTimer = 0.24;
+    G.flashPhase = false;
+    G.state = 'clearing';
+  } else {
+    spawnPiece();
+  }
+}
+
+function finishClear() {
+  var pts = [0, 100, 300, 500, 800];
+  G.score += (pts[G.clearRows.length] || 0) * G.level;
+  G.lines += G.clearRows.length;
+  G.level = Math.floor(G.lines / 10) + 1;
+  var rows = G.clearRows.slice().sort(function (a, b) { return a - b; });
+  var r, x;
+  for (r = 0; r < rows.length; r++) {
+    var y = rows[r];
+    for (x = 0; x < COLS; x++) {
+      if (G.meshes[y][x]) { boardGroup.remove(G.meshes[y][x]); }
+    }
+  }
+  for (r = 0; r < rows.length; r++) {
+    var yy = rows[r] - r;
+    G.grid.splice(yy, 1);
+    G.grid.push(new Array(COLS).fill(0));
+    G.meshes.splice(yy, 1);
+    G.meshes.push(new Array(COLS).fill(null));
+  }
+  for (var gy = 0; gy < ROWS; gy++) {
+    for (x = 0; x < COLS; x++) {
+      var m = G.meshes[gy][x];
+      if (m) { var p = cellPos(x, gy); m.position.set(p[0], p[1], p[2]); }
+    }
+  }
+  G.clearRows = [];
+  updateScore();
+  spawnPiece();
+}
+
+function gravInterval() {
+  if (G.soft) return 0.045;
+  return Math.max(0.09, 0.85 * Math.pow(0.82, G.level - 1));
+}
+
+function tick(dt) {
+  if (!G) return;
+  if (G.state === 'clearing') {
+    G.clearTimer -= dt;
+    var ph = Math.floor(G.clearTimer / 0.06) % 2 === 0;
+    if (ph !== G.flashPhase) {
+      G.flashPhase = ph;
+      G.clearRows.forEach(function (y) {
+        for (var x = 0; x < COLS; x++) if (G.meshes[y][x]) G.meshes[y][x].visible = ph;
+      });
+    }
+    if (G.clearTimer <= 0) {
+      G.clearRows.forEach(function (y) {
+        for (var x = 0; x < COLS; x++) if (G.meshes[y][x]) G.meshes[y][x].visible = true;
+      });
+      finishClear();
+    }
+    return;
+  }
+  if (G.state !== 'playing' || !G.cur) return;
+  if (MODE === 'ar' && !placed) return;
+  G.gravAcc += dt;
+  var iv = gravInterval();
+  while (G.gravAcc >= iv) {
+    G.gravAcc -= iv;
+    if (!collides(G.cur.type, G.cur.rot, G.cur.x, G.cur.y - 1)) {
+      G.cur.y -= 1;
+      if (G.soft) { G.score += 1; updateScore(); }
+      G.lockTimer = 0;
+      refreshPieceMeshes();
+    } else {
+      G.gravAcc = 0;
+      break;
+    }
+  }
+  if (collides(G.cur.type, G.cur.rot, G.cur.x, G.cur.y - 1)) {
+    G.lockTimer += dt;
+    if (G.lockTimer >= 0.35) lockPiece();
+  } else {
+    G.lockTimer = 0;
+  }
+}
+
+function tryMove(dx) {
+  if (!G || G.state !== 'playing' || !G.cur) return;
+  if (!collides(G.cur.type, G.cur.rot, G.cur.x + dx, G.cur.y)) {
+    G.cur.x += dx;
+    if (collides(G.cur.type, G.cur.rot, G.cur.x, G.cur.y - 1) && G.lockResets < 10) { G.lockTimer = 0; G.lockResets++; }
+    refreshPieceMeshes();
+  }
+}
+
+function tryRotate() {
+  if (!G || G.state !== 'playing' || !G.cur) return;
+  var nr = (G.cur.rot + 1) % 4;
+  var kicks = [0, -1, 1, -2, 2];
+  for (var i = 0; i < kicks.length; i++) {
+    if (!collides(G.cur.type, nr, G.cur.x + kicks[i], G.cur.y)) {
+      G.cur.rot = nr;
+      G.cur.x += kicks[i];
+      if (collides(G.cur.type, G.cur.rot, G.cur.x, G.cur.y - 1) && G.lockResets < 10) { G.lockTimer = 0; G.lockResets++; }
+      refreshPieceMeshes();
+      return;
+    }
+  }
+}
+
+function hardDrop() {
+  if (!G || G.state !== 'playing' || !G.cur) return;
+  var d = dropDistance();
+  G.cur.y -= d;
+  G.score += d * 2;
+  updateScore();
+  lockPiece();
+}
+
+function startGame() {
+  var y, x;
+  for (y = 0; y < ROWS; y++) for (x = 0; x < COLS; x++) {
+    if (G.meshes[y][x]) { boardGroup.remove(G.meshes[y][x]); }
+  }
+  var keepNext = G.next;
+  G = newGame();
+  G.next = keepNext;
+  updateScore();
+  spawnPiece();
+  if (MODE === 'flat' || placed) setStatus('ゲーム中。ボタンかスワイプで操作できます。');
+}
+
+function updateScore() {
+  document.getElementById('score').textContent = G.score;
+  document.getElementById('lines').textContent = G.lines;
+  document.getElementById('level').textContent = G.level;
+}
+
+/* ---------- NEXT preview (2D) ---------- */
+function drawPattern2D(ctx, kind, cx, cy, s) {
+  ctx.beginPath();
+  var i, a;
+  if (kind === 'circle') {
+    ctx.arc(cx, cy, 0.27 * s, 0, Math.PI * 2);
+  } else if (kind === 'square') {
+    ctx.rect(cx - 0.21 * s, cy - 0.21 * s, 0.42 * s, 0.42 * s);
+  } else if (kind === 'cross') {
+    var pts = [[-0.11,0.33],[0.11,0.33],[0.11,0.11],[0.33,0.11],[0.33,-0.11],[0.11,-0.11],[0.11,-0.33],[-0.11,-0.33],[-0.11,-0.11],[-0.33,-0.11],[-0.33,0.11],[-0.11,0.11]];
+    pts.forEach(function (p, k) { if (k === 0) ctx.moveTo(cx + p[0] * s, cy - p[1] * s); else ctx.lineTo(cx + p[0] * s, cy - p[1] * s); });
+    ctx.closePath();
+  } else if (kind === 'diamond') {
+    ctx.moveTo(cx, cy - 0.32 * s); ctx.lineTo(cx + 0.24 * s, cy); ctx.lineTo(cx, cy + 0.32 * s); ctx.lineTo(cx - 0.24 * s, cy); ctx.closePath();
+  } else if (kind === 'dots') {
+    [[-0.16,-0.16],[0.16,-0.16],[-0.16,0.16],[0.16,0.16]].forEach(function (c) {
+      ctx.moveTo(cx + (c[0] + 0.095) * s, cy - c[1] * s);
+      ctx.arc(cx + c[0] * s, cy - c[1] * s, 0.095 * s, 0, Math.PI * 2);
+    });
+  } else if (kind === 'triangle') {
+    ctx.moveTo(cx, cy - 0.30 * s); ctx.lineTo(cx + 0.28 * s, cy + 0.22 * s); ctx.lineTo(cx - 0.28 * s, cy + 0.22 * s); ctx.closePath();
+  } else if (kind === 'octagon') {
+    for (i = 0; i < 8; i++) {
+      a = Math.PI / 8 + i * Math.PI / 4;
+      var x = cx + Math.cos(a) * 0.30 * s, y = cy - Math.sin(a) * 0.30 * s;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+  ctx.fill();
+}
+
+function drawNext() {
+  var cv = document.getElementById('nextCv');
+  var ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, 76, 76);
+  if (G.next === null || G.next === undefined) return;
+  var def = PIECES[G.next];
+  var cs = 17;
+  var xs = def.cells.map(function (c) { return c[0]; });
+  var ys = def.cells.map(function (c) { return c[1]; });
+  var w = (Math.max.apply(null, xs) - Math.min.apply(null, xs) + 1) * cs;
+  var h = (Math.max.apply(null, ys) - Math.min.apply(null, ys) + 1) * cs;
+  var ox = (76 - w) / 2 - Math.min.apply(null, xs) * cs;
+  var oy = (76 - h) / 2 + Math.max.apply(null, ys) * cs;
+  def.cells.forEach(function (c) {
+    var px = ox + c[0] * cs, py = oy - c[1] * cs;
+    ctx.fillStyle = '#c9c5bc';
+    ctx.fillRect(px + 0.5, py + 0.5, cs - 1, cs - 1);
+    ctx.fillStyle = '#43464c';
+    drawPattern2D(ctx, def.pat, px + cs / 2, py + cs / 2, cs * 0.92);
+  });
+}
+</script>
+<script>
+/* ================= input ================= */
+function bindHold(id, down, up) {
+  var el = document.getElementById(id);
+  var t1 = null, t2 = null;
+  function start(e) {
+    e.preventDefault();
+    down();
+    if (up) return;
+    t1 = setTimeout(function () { t2 = setInterval(down, 75); }, 340);
+  }
+  function end() {
+    if (t1) clearTimeout(t1);
+    if (t2) clearInterval(t2);
+    t1 = t2 = null;
+    if (up) up();
+  }
+  el.addEventListener('pointerdown', start);
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointerleave', end);
+  el.addEventListener('pointercancel', end);
+}
+bindHold('btnL', function () { tryMove(-1); });
+bindHold('btnR', function () { tryMove(1); });
+bindHold('btnRot', function () { tryRotate(); });
+bindHold('btnD', function () { if (G) { G.soft = true; } }, function () { if (G) { G.soft = false; } });
+document.getElementById('btnDrop').addEventListener('pointerdown', function (e) { e.preventDefault(); hardDrop(); });
+document.getElementById('restartBtn').addEventListener('click', function () {
+  if (!G || !boardGroup) return;
+  if (MODE === 'ar' && !placed) return;
+  startGame();
+});
+
+window.addEventListener('keydown', function (e) {
+  if (!G) return;
+  if (e.key === 'ArrowLeft') { tryMove(-1); e.preventDefault(); }
+  else if (e.key === 'ArrowRight') { tryMove(1); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { tryRotate(); e.preventDefault(); }
+  else if (e.key === 'ArrowDown') { G.soft = true; e.preventDefault(); }
+  else if (e.key === ' ') { hardDrop(); e.preventDefault(); }
+});
+window.addEventListener('keyup', function (e) {
+  if (e.key === 'ArrowDown' && G) G.soft = false;
+});
+
+/* touch gestures on the camera canvas (game input; placement is handled in the AR module) */
+var tStart = null;
+window.addEventListener('touchstart', function (e) {
+  if (e.target !== document.getElementById('camerafeed')) return;
+  if (MODE === 'ar' && !placed) return;
+  var t = e.touches[0];
+  tStart = { x: t.clientX, y: t.clientY, t: performance.now(), moved: 0, lastX: t.clientX };
+}, { passive: true });
+window.addEventListener('touchmove', function (e) {
+  if (!tStart) return;
+  var t = e.touches[0];
+  var dx = t.clientX - tStart.lastX;
+  while (dx > 34) { tryMove(1); tStart.lastX += 34; dx -= 34; tStart.moved++; }
+  while (dx < -34) { tryMove(-1); tStart.lastX -= 34; dx += 34; tStart.moved++; }
+  var dy = t.clientY - tStart.y;
+  if (G) G.soft = dy > 46;
+}, { passive: true });
+window.addEventListener('touchend', function (e) {
+  if (!tStart) return;
+  var t = e.changedTouches[0];
+  var dt = performance.now() - tStart.t;
+  var dx = t.clientX - tStart.x, dy = t.clientY - tStart.y;
+  if (G) G.soft = false;
+  if (dt < 260 && dy > 64 && Math.abs(dy) > Math.abs(dx) * 1.4) {
+    hardDrop();
+  } else if (dt < 300 && Math.abs(dx) < 14 && Math.abs(dy) < 14 && tStart.moved === 0) {
+    tryRotate();
+  }
+  tStart = null;
+}, { passive: true });
+</script>
+<script>
+/* ================= boot: AR (8th Wall) + flat fallback ================= */
+var statusEl = document.getElementById('status');
+var barEl = document.getElementById('bar');
+var barWrap = document.getElementById('barWrap');
+function setStatus(t) { statusEl.textContent = t; }
+var errShown = false;
+function showError(msg) {
+  if (errShown) return;
+  errShown = true;
+  barWrap.style.display = 'none';
+  setStatus('エラー：' + msg);
+}
+window.addEventListener('error', function (e) { if (e && e.message) showError(e.message); });
+
+var CDN = 'https://cdn.jsdelivr.net/npm/';
+var ASSETS = [
+  [CDN + '@8thwall/engine-binary@1/dist/xr.js', 1036695, 'エンジン本体'],
+  [CDN + '@8thwall/engine-binary@1/dist/xr-slam.js', 5538007, '平面認識（SLAM）'],
+  [CDN + '@8thwall/engine-binary@1/dist/resources/media-worker.js', 4995543, '映像処理'],
+  [CDN + '@8thwall/engine-binary@1/dist/resources/semantics-worker.js', 4998145, '映像処理'],
+  [CDN + '@8thwall/engine-binary@1/dist/resources/semantics-model.tflite', 2526160, '認識モデル'],
+  [CDN + 'three@0.128.0/build/three.min.js', 603445, '3D描画'],
+  [CDN + '@8thwall/xrextras@1.0.0/dist/xrextras.js', 131921, '補助機能'],
+  [CDN + '@8thwall/landing-page@1.0.0/dist/landing-page.js', 120316, '補助機能']
+];
+var TOTAL = 0, received = ASSETS.map(function () { return 0; });
+ASSETS.forEach(function (a) { TOTAL += a[1]; });
+var currentName = '';
+function renderProgress() {
+  var got = 0; received.forEach(function (n) { got += n; });
+  var pct = TOTAL > 0 ? Math.min(100, Math.floor(got / TOTAL * 100)) : 100;
+  barEl.style.width = pct + '%';
+  setStatus('読み込み中… ' + pct + '%（' + (got / 1048576).toFixed(1) + ' / ' + (TOTAL / 1048576).toFixed(1) + ' MB）' + (currentName ? '：' + currentName : ''));
+  return pct;
+}
+function fetchAsset(i) {
+  var a = ASSETS[i];
+  currentName = a[2];
+  return fetch(a[0]).then(function (res) {
+    if (!res.ok || !res.body || !res.body.getReader) { received[i] = a[1]; renderProgress(); return; }
+    var reader = res.body.getReader();
+    function pump() {
+      return reader.read().then(function (r) {
+        if (r.done) { received[i] = a[1]; renderProgress(); return; }
+        received[i] = Math.min(a[1], received[i] + r.value.byteLength);
+        renderProgress();
+        return pump();
+      });
+    }
+    return pump();
+  }).catch(function () { received[i] = a[1]; renderProgress(); });
+}
+function preloadAll() {
+  var next = 0;
+  function worker() {
+    if (next >= ASSETS.length) return Promise.resolve();
+    var i = next++;
+    return fetchAsset(i).then(worker);
+  }
+  return Promise.all([worker(), worker(), worker()]).then(function () { barEl.style.width = '100%'; });
+}
+function loadScript(src, attrs) {
+  return new Promise(function (resolve, reject) {
+    var s = document.createElement('script');
+    if (attrs) Object.keys(attrs).forEach(function (k) { s.setAttribute(k, attrs[k]); });
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+/* ---------- flat (no-AR) mode ---------- */
+function startFlat() {
+  MODE = 'flat';
+  document.getElementById('startBtn').style.display = 'none';
+  document.getElementById('flatBtn').style.display = 'none';
+  barWrap.style.display = 'none';
+  var canvas = document.getElementById('camerafeed');
+  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  var scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x202226);
+  var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+  camera.position.set(0, 10.6, 30);
+  camera.lookAt(0, 9.4, 0);
+  var ground = new THREE.Mesh(new THREE.PlaneGeometry(90, 40), new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.53;
+  scene.add(ground);
+  buildWorld(scene);
+  boardGroup.scale.setScalar(1);
+  rootGroup.visible = true;
+  placed = true;
+  document.getElementById('pad').style.display = 'flex';
+  function resize() {
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  setStatus('画面内モード。ボタンかキー（←→↑↓・スペース）で操作できます。');
+  startGame();
+  var last = performance.now();
+  function loop(now) {
+    requestAnimationFrame(loop);
+    var dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    tick(dt);
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(loop);
+}
+
+/* ---------- AR mode ---------- */
+var HIT_TYPES = ['FEATURE_POINT', 'ESTIMATED_SURFACE', 'DETECTED_SURFACE'];
+var gameStarted = false;
+var arSceneModule = function () {
+  var camRef = null, lastNow = 0;
+  function faceCamera() {
+    if (!camRef || !rootGroup) return;
+    var cp = new THREE.Vector3();
+    camRef.getWorldPosition(cp);
+    yawGroup.rotation.y = Math.atan2(cp.x - rootGroup.position.x, cp.z - rootGroup.position.z);
+  }
+  function placeAt(x, y) {
+    var hits = XR8.XrController.hitTest(x, y, HIT_TYPES);
+    if (!hits || !hits.length) return false;
+    var h = hits[0];
+    rootGroup.position.copy(h.position);
+    rootGroup.quaternion.copy(h.rotation);
+    faceCamera();
+    rootGroup.visible = true;
+    ghostBoard.visible = false;
+    placed = true;
+    document.getElementById('pad').style.display = 'flex';
+    if (!gameStarted) {
+      gameStarted = true;
+      startGame();
+    } else {
+      setStatus('置き直しました。');
+    }
+    return true;
+  }
+  return {
+    name: 'hana-tetris-scene',
+    onStart: function () {
+      barWrap.style.display = 'none';
+      var s = XR8.Threejs.xrScene();
+      camRef = s.camera;
+      buildWorld(s.scene);
+      boardGroup.scale.setScalar(SIZES[sizeIdx]);
+      rootGroup.visible = false;
+      document.getElementById('sizeBtn').style.display = 'block';
+      document.getElementById('placeBtn').style.display = 'block';
+      setStatus('床や机の面にカメラを向けて、ゆっくり動かしてください。');
+      var canvas = document.getElementById('camerafeed');
+      var onTap = function (e) {
+        if (placed) return;
+        var cx = 0.5, cy = 0.5;
+        var t = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+        if (t && typeof t.clientX === 'number') { cx = t.clientX / window.innerWidth; cy = t.clientY / window.innerHeight; }
+        if (!placeAt(cx, cy)) setStatus('その場所では面が取れませんでした。真ん中あたりでタップしてください。');
+      };
+      canvas.addEventListener('touchstart', onTap, { passive: true });
+      canvas.addEventListener('click', onTap);
+    },
+    onUpdate: function () {
+      var now = performance.now() / 1000;
+      var dt = lastNow ? Math.min(0.1, now - lastNow) : 0;
+      lastNow = now;
+      if (!placed && ghostBoard) {
+        var hits = XR8.XrController.hitTest(0.5, 0.5, HIT_TYPES);
+        if (hits && hits.length) {
+          ghostBoard.position.copy(hits[0].position);
+          if (camRef) {
+            var cp = new THREE.Vector3();
+            camRef.getWorldPosition(cp);
+            ghostBoard.rotation.set(0, Math.atan2(cp.x - hits[0].position.x, cp.z - hits[0].position.z), 0);
+          }
+          ghostBoard.scale.setScalar(SIZES[sizeIdx]);
+          ghostBoard.visible = true;
+        } else {
+          ghostBoard.visible = false;
+        }
+      }
+      tick(dt);
+    }
+  };
+};
+
+document.getElementById('sizeBtn').addEventListener('click', function () {
+  sizeIdx = (sizeIdx + 1) % SIZES.length;
+  this.textContent = '大きさ：' + SIZE_LABELS[sizeIdx];
+  if (boardGroup && MODE === 'ar') boardGroup.scale.setScalar(SIZES[sizeIdx]);
+});
+document.getElementById('placeBtn').addEventListener('click', function () {
+  if (MODE !== 'ar') return;
+  placed = false;
+  gameStarted = gameStarted && G && G.state !== 'idle';
+  if (rootGroup) rootGroup.visible = false;
+  document.getElementById('pad').style.display = 'none';
+  setStatus('置き直し：面にカメラを向けて、タップで置いてください。');
+});
+
+var engineReady = function () {
+  setStatus('準備ができました。ボタンを押すと、モーションセンサーの許可ダイアログ（英語）が出ます。');
+  var btn = document.getElementById('startBtn');
+  btn.style.display = 'block';
+  document.getElementById('flatBtn').style.display = 'block';
+  btn.addEventListener('click', function () {
+    btn.style.display = 'none';
+    document.getElementById('flatBtn').style.display = 'none';
+    var reqs = [];
+    try {
+      if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') reqs.push(DeviceMotionEvent.requestPermission());
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') reqs.push(DeviceOrientationEvent.requestPermission());
+    } catch (e) {}
+    Promise.all(reqs.map(function (pr) { return Promise.resolve(pr).catch(function () { return 'denied'; }); })).then(function () { onxrloaded(); });
+  }, { once: true });
+};
+var onxrloaded = function () {
+  try {
+    MODE = 'ar';
+    setStatus('エンジンを起動しています…（カメラ許可の確認が出ます）');
+    XR8.addCameraPipelineModules([
+      XR8.GlTextureRenderer.pipelineModule(),
+      XR8.Threejs.pipelineModule(),
+      XR8.XrController.pipelineModule(),
+      window.LandingPage.pipelineModule(),
+      XRExtras.FullWindowCanvas.pipelineModule(),
+      XRExtras.Loading.pipelineModule(),
+      XRExtras.RuntimeError.pipelineModule(),
+      arSceneModule()
+    ]);
+    XR8.run({
+      canvas: document.getElementById('camerafeed'),
+      allowedDevices: XR8.XrConfig.device().ANY
+    });
+  } catch (e) {
+    showError('エンジン起動時に失敗しました（' + (e && e.message ? e.message : e) + '）');
+  }
+};
+
+document.getElementById('flatBtn').addEventListener('click', function () {
+  if (window.THREE) startFlat();
+});
+
+/* ---------- boot ---------- */
+var NOAR = /[?&]noar=1/.test(location.search);
+renderProgress();
+if (NOAR) {
+  loadScript(CDN + 'three@0.128.0/build/three.min.js').then(function () {
+    barWrap.style.display = 'none';
+    startFlat();
+  }).catch(function () { setStatus('読み込みに失敗しました。通信環境を確認して、読み直してください。'); });
+} else {
+  preloadAll().then(function () {
+    setStatus('プログラムを読み込んでいます…');
+    return loadScript(CDN + 'three@0.128.0/build/three.min.js')
+      .then(function () { return loadScript(CDN + '@8thwall/xrextras@1.0.0/dist/xrextras.js'); })
+      .then(function () { return loadScript(CDN + '@8thwall/landing-page@1.0.0/dist/landing-page.js'); });
+  }).then(function () {
+    if (window.XR8) { engineReady(); return; }
+    window.addEventListener('xrloaded', engineReady);
+    return loadScript(CDN + '@8thwall/engine-binary@1/dist/xr.js', {
+      'data-preload-chunks': 'slam', 'crossorigin': 'anonymous', 'async': ''
+    });
+  }).catch(function () {
+    setStatus('読み込みに失敗しました。通信環境を確認して、読み直してください。');
+  });
+}
+window.__tetris = { get G() { return G; }, startGame: startGame, hardDrop: hardDrop, tryMove: tryMove, tryRotate: tryRotate };
+</script>
+</body>
+</html>
