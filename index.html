@@ -62,50 +62,126 @@
 /* ================= game core (shared by AR and flat modes) ================= */
 var COLS = 10, ROWS = 20;
 var PIECES = [
-  { name:'I', box:4, cells:[[0,1],[1,1],[2,1],[3,1]], pat:'hana' },
-  { name:'O', box:2, cells:[[0,0],[1,0],[0,1],[1,1]], pat:'hana' },
-  { name:'T', box:3, cells:[[0,1],[1,1],[2,1],[1,2]], pat:'hana' },
-  { name:'S', box:3, cells:[[1,1],[2,1],[0,0],[1,0]], pat:'hana' },
-  { name:'Z', box:3, cells:[[0,1],[1,1],[1,0],[2,0]], pat:'hana' },
-  { name:'J', box:3, cells:[[0,2],[0,1],[1,1],[2,1]], pat:'hana' },
-  { name:'L', box:3, cells:[[2,2],[0,1],[1,1],[2,1]], pat:'hana' }
+  { name:'I', box:4, cells:[[0,1],[1,1],[2,1],[3,1]], pat:'suji' },
+  { name:'O', box:2, cells:[[0,0],[1,0],[0,1],[1,1]], pat:'juji' },
+  { name:'T', box:3, cells:[[0,1],[1,1],[2,1],[1,2]], pat:'kakumaru' },
+  { name:'S', box:3, cells:[[1,1],[2,1],[0,0],[1,0]], pat:'x' },
+  { name:'Z', box:3, cells:[[0,1],[1,1],[1,0],[2,0]], pat:'niju' },
+  { name:'J', box:3, cells:[[0,2],[0,1],[1,1],[2,1]], pat:'maru' },
+  { name:'L', box:3, cells:[[2,2],[0,1],[1,1],[2,1]], pat:'mikazuki' }
 ];
-var PATTERNS = ['hana'];
+var PATTERNS = ['mikazuki', 'x', 'suji', 'maru', 'juji', 'kakumaru', 'niju'];
 
-/* Real hana-block pattern measured from the 390mm front drawing.
-   Units: block face = 1 (390mm). Pattern values are fractions of the face. */
-function hanaShape() {
-  var s = new THREE.Shape();
-  s.moveTo(-0.5, -0.5); s.lineTo(0.5, -0.5); s.lineTo(0.5, 0.5); s.lineTo(-0.5, 0.5); s.closePath();
-  var inset = 0.10, R = 0.331;
+/* Real Yamauchi Concrete Block patterns, taken from the maker's catalog
+   drawings (390mm blocks). Units: block face = 1 (390mm), origin at the
+   face centre, y up. Hole primitives:
+   c = circle(cx,cy,r)   r = rect(cx,cy,w,h)   p = polygon(points)
+   s = sector(cx,cy,r,a1,a2)   a = arc segment(cx,cy,r,a1,a2,clockwise)
+   g = ring basin(cx,cy,rOut,rIn): round opening with a recessed ring plate */
+function mikazukiSpec() {
+  var holes = [];
   [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(function (sg) {
-    var cx = sg[0] * (0.5 - inset), cy = sg[1] * (0.5 - inset);
-    var a1 = Math.atan2(0, -sg[0]);
-    var a2 = Math.atan2(-sg[1], 0);
     var aD = Math.atan2(-sg[1], -sg[0]);
-    function adiff(x, y) { return Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y))); }
-    var clockwise = adiff(a1 - Math.PI / 4, aD) < adiff(a1 + Math.PI / 4, aD);
-    var p = new THREE.Path();
-    p.moveTo(cx, cy);
-    p.lineTo(cx + R * Math.cos(a1), cy + R * Math.sin(a1));
-    p.absarc(cx, cy, R, a1, a2, clockwise);
-    p.lineTo(cx, cy);
-    s.holes.push(p);
+    holes.push(['s', sg[0] * 0.40, sg[1] * 0.40, 0.331, aD - Math.PI / 4, aD + Math.PI / 4]);
   });
-  var circ = new THREE.Path();
-  circ.absarc(0, 0, 0.141, 0, Math.PI * 2, true);
-  s.holes.push(circ);
-  var base = 0.183, apex = 0.274, hw = 0.041;
+  holes.push(['c', 0, 0, 0.141]);
   [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
     var px = -d[1], py = d[0];
-    var p = new THREE.Path();
-    p.moveTo(d[0] * apex, d[1] * apex);
-    p.lineTo(d[0] * base + px * hw, d[1] * base + py * hw);
-    p.lineTo(d[0] * base - px * hw, d[1] * base - py * hw);
-    p.closePath();
-    s.holes.push(p);
+    holes.push(['p', [
+      [d[0] * 0.274, d[1] * 0.274],
+      [d[0] * 0.183 + px * 0.041, d[1] * 0.183 + py * 0.041],
+      [d[0] * 0.183 - px * 0.041, d[1] * 0.183 - py * 0.041]
+    ]]);
   });
+  return holes;
+}
+function jujiSpec() {
+  var holes = [], half = 0.1718, cut = 0.0564, off = 0.2256;
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (sg) {
+    var cx = sg[0] * off, cy = sg[1] * off;
+    holes.push(['p', [
+      [cx - half + cut, cy + half], [cx + half - cut, cy + half],
+      [cx + half, cy + half - cut], [cx + half, cy - half + cut],
+      [cx + half - cut, cy - half], [cx - half + cut, cy - half],
+      [cx - half, cy - half + cut], [cx - half, cy + half - cut]
+    ]]);
+  });
+  return holes;
+}
+function nijuSpec() {
+  var L = [[-0.2564, 0.2564], [0.1026, 0.2564], [0.1026, 0.1154], [-0.1154, 0.1154], [-0.1154, -0.1026], [-0.2564, -0.1026]];
+  var holes = [['r', 0, 0, 0.3590, 0.3590]];
+  [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(function (sg) {
+    holes.push(['p', L.map(function (p) { return [p[0] * sg[0], p[1] * sg[1]]; })]);
+  });
+  return holes;
+}
+var SPECS = {
+  mikazuki: mikazukiSpec(),
+  x: [
+    ['p', [[-0.2237, -0.3974], [0.2237, -0.3974], [0, -0.1737]]],
+    ['p', [[-0.2237, 0.3974], [0, 0.1737], [0.2237, 0.3974]]],
+    ['p', [[-0.3974, -0.2237], [-0.1737, 0], [-0.3974, 0.2237]]],
+    ['p', [[0.3974, -0.2237], [0.3974, 0.2237], [0.1737, 0]]]
+  ],
+  suji: [
+    ['p', [[-0.3974, 0.3974], [0.1564, 0.3974], [-0.3974, -0.1564]]],
+    ['p', [[0.3974, -0.3974], [-0.1564, -0.3974], [0.3974, 0.1564]]]
+  ],
+  maru: [['g', 0, 0, 0.3974, 0.1923]],
+  juji: jujiSpec(),
+  kakumaru: [
+    ['c', 0, 0, 0.1821],
+    ['r', -0.2321, 0.2321, 0.1, 0.1], ['r', 0.2321, 0.2321, 0.1, 0.1],
+    ['r', -0.2321, -0.2321, 0.1, 0.1], ['r', 0.2321, -0.2321, 0.1, 0.1],
+    ['r', -0.2321, 0, 0.1, 0.3641], ['r', 0.2321, 0, 0.1, 0.3641],
+    ['a', 0, 0.4218, 0.2295, -0.654, -2.487, true],
+    ['a', 0, -0.4218, 0.2295, 0.654, 2.487, false]
+  ],
+  niju: nijuSpec()
+};
+
+function holePath(h) {
+  var p = new THREE.Path(), t = h[0];
+  if (t === 'c' || t === 'g') {
+    p.absarc(h[1], h[2], h[3], 0, Math.PI * 2, true);
+  } else if (t === 'r') {
+    var x = h[1] - h[3] / 2, y = h[2] - h[4] / 2;
+    p.moveTo(x, y); p.lineTo(x + h[3], y); p.lineTo(x + h[3], y + h[4]); p.lineTo(x, y + h[4]); p.closePath();
+  } else if (t === 'p') {
+    h[1].forEach(function (pt, i) { if (i === 0) p.moveTo(pt[0], pt[1]); else p.lineTo(pt[0], pt[1]); });
+    p.closePath();
+  } else if (t === 's') {
+    p.moveTo(h[1], h[2]);
+    p.lineTo(h[1] + h[3] * Math.cos(h[4]), h[2] + h[3] * Math.sin(h[4]));
+    p.absarc(h[1], h[2], h[3], h[4], h[5], false);
+    p.lineTo(h[1], h[2]);
+    p.closePath();
+  } else if (t === 'a') {
+    p.moveTo(h[1] + h[3] * Math.cos(h[4]), h[2] + h[3] * Math.sin(h[4]));
+    p.absarc(h[1], h[2], h[3], h[4], h[5], h[6]);
+    p.closePath();
+  }
+  return p;
+}
+function specShape(kind) {
+  var s = new THREE.Shape();
+  s.moveTo(-0.5, -0.5); s.lineTo(0.5, -0.5); s.lineTo(0.5, 0.5); s.lineTo(-0.5, 0.5); s.closePath();
+  SPECS[kind].forEach(function (h) { s.holes.push(holePath(h)); });
   return s;
+}
+function mergeGeos(a, b) {
+  function cat(g1, g2, name, size) {
+    var arr = new Float32Array(g1.attributes[name].array.length + g2.attributes[name].array.length);
+    arr.set(g1.attributes[name].array, 0);
+    arr.set(g2.attributes[name].array, g1.attributes[name].array.length);
+    return new THREE.BufferAttribute(arr, size);
+  }
+  var g = new THREE.BufferGeometry();
+  g.setAttribute('position', cat(a, b, 'position', 3));
+  g.setAttribute('normal', cat(a, b, 'normal', 3));
+  g.setAttribute('uv', cat(a, b, 'uv', 2));
+  return g;
 }
 
 var UNIT_DEPTH = 0.3077; /* geometry z extent: 120mm at 390mm face */
@@ -118,10 +194,23 @@ function applyDepth() {
   for (var i = 0; i < blockMeshes.length; i++) blockMeshes[i].scale.z = dz;
 }
 function blockGeometry(kind) {
-  var g = new THREE.ExtrudeGeometry(hanaShape(), {
+  var g = new THREE.ExtrudeGeometry(specShape(kind), {
     depth: 0.2677, bevelEnabled: true, bevelThickness: 0.02, bevelSize: 0.015, bevelSegments: 1, curveSegments: 36
   });
   g.translate(0, 0, -0.13385);
+  var basin = null;
+  SPECS[kind].forEach(function (h) { if (h[0] === 'g') basin = h; });
+  if (basin) {
+    /* recessed ring plate inside the round opening (maru-gata) */
+    var ring = new THREE.Shape();
+    ring.absarc(0, 0, basin[3] - 0.003, 0, Math.PI * 2, false);
+    var rh = new THREE.Path();
+    rh.absarc(0, 0, basin[4], 0, Math.PI * 2, true);
+    ring.holes.push(rh);
+    var rg = new THREE.ExtrudeGeometry(ring, { depth: 0.2477, bevelEnabled: false, curveSegments: 36 });
+    rg.translate(0, 0, -0.15385);
+    g = mergeGeos(g, rg);
+  }
   g.scale(0.97, 0.97, 1);
   return g;
 }
@@ -539,58 +628,36 @@ function updateScore() {
 
 /* ---------- NEXT preview (2D) ---------- */
 function drawPattern2D(ctx, kind, cx, cy, s) {
+  var spec = SPECS[kind];
+  if (!spec) return;
   ctx.beginPath();
-  var i, a;
-  if (kind === 'hana') {
-    var inset2 = 0.10 * s, R2 = 0.331 * s, k2;
-    [[-1, 1], [1, 1], [-1, -1], [1, -1]].forEach(function (sg) {
-      var ccx = cx + sg[0] * (0.5 * s - inset2), ccy = cy - sg[1] * (0.5 * s - inset2);
-      var b1 = Math.atan2(0, -sg[0]);
-      var bD = Math.atan2(-sg[1], -sg[0]);
-      function adiff2(x, y) { return Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y))); }
-      var dir2 = adiff2(b1 - Math.PI / 4, bD) < adiff2(b1 + Math.PI / 4, bD) ? -1 : 1;
-      ctx.moveTo(ccx, ccy);
-      ctx.lineTo(ccx + R2 * Math.cos(b1), ccy - R2 * Math.sin(b1));
-      for (k2 = 1; k2 <= 10; k2++) {
-        var aa2 = b1 + dir2 * (Math.PI / 2) * (k2 / 10);
-        ctx.lineTo(ccx + R2 * Math.cos(aa2), ccy - R2 * Math.sin(aa2));
+  spec.forEach(function (h) {
+    var t = h[0], i, a;
+    if (t === 'c') {
+      ctx.moveTo(cx + (h[1] + h[3]) * s, cy - h[2] * s);
+      ctx.arc(cx + h[1] * s, cy - h[2] * s, h[3] * s, 0, Math.PI * 2);
+    } else if (t === 'g') {
+      ctx.moveTo(cx + (h[1] + h[4]) * s, cy - h[2] * s);
+      ctx.arc(cx + h[1] * s, cy - h[2] * s, h[4] * s, 0, Math.PI * 2);
+    } else if (t === 'r') {
+      ctx.rect(cx + (h[1] - h[3] / 2) * s, cy - (h[2] + h[4] / 2) * s, h[3] * s, h[4] * s);
+    } else if (t === 'p') {
+      h[1].forEach(function (pt, k) {
+        if (k === 0) ctx.moveTo(cx + pt[0] * s, cy - pt[1] * s);
+        else ctx.lineTo(cx + pt[0] * s, cy - pt[1] * s);
+      });
+      ctx.closePath();
+    } else if (t === 's' || t === 'a') {
+      var ccx = cx + h[1] * s, ccy = cy - h[2] * s, rr = h[3] * s;
+      if (t === 's') ctx.moveTo(ccx, ccy);
+      for (i = 0; i <= 12; i++) {
+        a = h[4] + (h[5] - h[4]) * (i / 12);
+        var X = ccx + rr * Math.cos(a), Y = ccy - rr * Math.sin(a);
+        if (i === 0 && t === 'a') ctx.moveTo(X, Y); else ctx.lineTo(X, Y);
       }
       ctx.closePath();
-    });
-    ctx.moveTo(cx + 0.141 * s, cy);
-    ctx.arc(cx, cy, 0.141 * s, 0, Math.PI * 2);
-    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
-      var qx = -d[1], qy = d[0];
-      ctx.moveTo(cx + d[0] * 0.274 * s, cy - d[1] * 0.274 * s);
-      ctx.lineTo(cx + (d[0] * 0.183 + qx * 0.041) * s, cy - (d[1] * 0.183 + qy * 0.041) * s);
-      ctx.lineTo(cx + (d[0] * 0.183 - qx * 0.041) * s, cy - (d[1] * 0.183 - qy * 0.041) * s);
-      ctx.closePath();
-    });
-  } else if (kind === 'circle') {
-    ctx.arc(cx, cy, 0.27 * s, 0, Math.PI * 2);
-  } else if (kind === 'square') {
-    ctx.rect(cx - 0.21 * s, cy - 0.21 * s, 0.42 * s, 0.42 * s);
-  } else if (kind === 'cross') {
-    var pts = [[-0.11,0.33],[0.11,0.33],[0.11,0.11],[0.33,0.11],[0.33,-0.11],[0.11,-0.11],[0.11,-0.33],[-0.11,-0.33],[-0.11,-0.11],[-0.33,-0.11],[-0.33,0.11],[-0.11,0.11]];
-    pts.forEach(function (p, k) { if (k === 0) ctx.moveTo(cx + p[0] * s, cy - p[1] * s); else ctx.lineTo(cx + p[0] * s, cy - p[1] * s); });
-    ctx.closePath();
-  } else if (kind === 'diamond') {
-    ctx.moveTo(cx, cy - 0.32 * s); ctx.lineTo(cx + 0.24 * s, cy); ctx.lineTo(cx, cy + 0.32 * s); ctx.lineTo(cx - 0.24 * s, cy); ctx.closePath();
-  } else if (kind === 'dots') {
-    [[-0.16,-0.16],[0.16,-0.16],[-0.16,0.16],[0.16,0.16]].forEach(function (c) {
-      ctx.moveTo(cx + (c[0] + 0.095) * s, cy - c[1] * s);
-      ctx.arc(cx + c[0] * s, cy - c[1] * s, 0.095 * s, 0, Math.PI * 2);
-    });
-  } else if (kind === 'triangle') {
-    ctx.moveTo(cx, cy - 0.30 * s); ctx.lineTo(cx + 0.28 * s, cy + 0.22 * s); ctx.lineTo(cx - 0.28 * s, cy + 0.22 * s); ctx.closePath();
-  } else if (kind === 'octagon') {
-    for (i = 0; i < 8; i++) {
-      a = Math.PI / 8 + i * Math.PI / 4;
-      var x = cx + Math.cos(a) * 0.30 * s, y = cy - Math.sin(a) * 0.30 * s;
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
-    ctx.closePath();
-  }
+  });
   ctx.fill();
 }
 
