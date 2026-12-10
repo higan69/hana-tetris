@@ -319,16 +319,15 @@ function buildWorld(scene) {
   yawGroup.add(boardGroup);
   scene.add(rootGroup);
 
-  /* frame: plinth, pillars, top beam */
+  /* frame: pillars, top beam (no plinth: blocks rest directly on the surface) */
   function addBox(w, h, d, x, y, z) {
     var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), frameMat);
     m.position.set(x, y, z);
     boardGroup.add(m);
     return m;
   }
-  addBox(11.6, 0.5, 2.6, 0, -0.25, 0);
-  addBox(0.55, 21.0, 0.9, -5.28, 10.0, 0);
-  addBox(0.55, 21.0, 0.9, 5.28, 10.0, 0);
+  addBox(0.55, 20.5, 0.9, -5.28, 10.25, 0);
+  addBox(0.55, 20.5, 0.9, 5.28, 10.25, 0);
   addBox(11.1, 0.55, 0.9, 0, 20.28, 0);
 
   /* grid backdrop */
@@ -345,7 +344,7 @@ function buildWorld(scene) {
     new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, depthWrite: false })
   );
   shadowMesh.rotation.x = -Math.PI / 2;
-  shadowMesh.position.set(0, -0.48, 0.3);
+  shadowMesh.position.set(0, 0.02, 0.3);
   boardGroup.add(shadowMesh);
 
   pieceGroup = new THREE.Group();
@@ -372,12 +371,6 @@ function buildWorld(scene) {
   );
   gb.position.set(0, 10.0, 0);
   ghostBoard.add(gb);
-  var gb2 = new THREE.Mesh(
-    new THREE.BoxGeometry(11.6, 0.5, 2.6),
-    new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.3, depthWrite: false })
-  );
-  gb2.position.set(0, -0.25, 0);
-  ghostBoard.add(gb2);
   ghostBoard.visible = false;
   scene.add(ghostBoard);
 
@@ -864,7 +857,7 @@ function startFlat() {
   camera.lookAt(0, 9.4, 0);
   var ground = new THREE.Mesh(new THREE.PlaneGeometry(90, 40), new THREE.MeshStandardMaterial({ color: 0x2a2c31, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.53;
+  ground.position.y = -0.01;
   scene.add(ground);
   buildWorld(scene);
   boardGroup.scale.setScalar(1);
